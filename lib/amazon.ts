@@ -1,6 +1,14 @@
 import { markets, reportType, type Market, type SalesData } from './markets';
 
-type Secrets = {AMAZON_CLIENT_ID?:string; AMAZON_CLIENT_SECRET?:string; AMAZON_REFRESH_TOKEN_NA?:string; AMAZON_REFRESH_TOKEN_EU?:string};
+type Secrets = {
+  AMAZON_CLIENT_ID?:string;
+  AMAZON_CLIENT_SECRET?:string;
+  AMAZON_REFRESH_TOKEN_NA?:string;
+  AMAZON_REFRESH_TOKEN_EU?:string;
+  AMAZON_CLIENT_ID_IN?:string;
+  AMAZON_CLIENT_SECRET_IN?:string;
+  AMAZON_REFRESH_TOKEN_IN?:string;
+};
 type Report = {reportId:string; reportType:string; marketplaceIds?:string[]; processingStatus:string; reportDocumentId?:string; dataStartTime:string; dataEndTime:string; createdTime:string};
 const tokenCache = new Map<string,{value:string; expires:number}>();
 const documentCache = new Map<string,{value:SalesData; expires:number}>();
@@ -16,9 +24,11 @@ async function accessToken(region:string) {
   const cached=tokenCache.get(region);
   if(cached && cached.expires>Date.now()) return cached.value;
   const secrets = process.env as unknown as Secrets;
-  const refresh=region==='NA'?secrets.AMAZON_REFRESH_TOKEN_NA:secrets.AMAZON_REFRESH_TOKEN_EU;
-  if(!refresh || !secrets.AMAZON_CLIENT_ID || !secrets.AMAZON_CLIENT_SECRET) throw new AmazonError(503,'Amazon credentials are not configured on this server.');
-  const response=await fetch('https://api.amazon.com/auth/o2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:refresh,client_id:secrets.AMAZON_CLIENT_ID,client_secret:secrets.AMAZON_CLIENT_SECRET}),signal:AbortSignal.timeout(20000)});
+  const clientId = region==='IN' ? secrets.AMAZON_CLIENT_ID_IN : secrets.AMAZON_CLIENT_ID;
+  const clientSecret = region==='IN' ? secrets.AMAZON_CLIENT_SECRET_IN : secrets.AMAZON_CLIENT_SECRET;
+  const refresh = region==='IN' ? secrets.AMAZON_REFRESH_TOKEN_IN : region==='NA' ? secrets.AMAZON_REFRESH_TOKEN_NA : secrets.AMAZON_REFRESH_TOKEN_EU;
+  if(!refresh || !clientId || !clientSecret) throw new AmazonError(503,`Amazon ${region==='IN'?'India ':''}credentials are not configured on this server.`);
+  const response=await fetch('https://api.amazon.com/auth/o2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:refresh,client_id:clientId,client_secret:clientSecret}),signal:AbortSignal.timeout(20000)});
   if(!response.ok) throw new AmazonError(response.status,'Amazon authentication failed. Check the server credentials.');
   const data=await response.json() as {access_token:string;expires_in:number};
   tokenCache.set(region,{value:data.access_token,expires:Date.now()+(data.expires_in-120)*1000});
@@ -26,7 +36,8 @@ async function accessToken(region:string) {
 }
 export async function amazon<T>(region:string,path:string,body?:unknown):Promise<T> {
   const token=await accessToken(region);
-  const response=await fetch(`https://sellingpartnerapi-${region.toLowerCase()}.amazon.com${path}`,{method:body?'POST':'GET',headers:{'x-amz-access-token':token,'User-Agent':'HealthyMasterSales/1.0 (Language=JavaScript)','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(25000)});
+  const endpointRegion = region==='IN' ? 'eu' : region.toLowerCase();
+  const response=await fetch(`https://sellingpartnerapi-${endpointRegion}.amazon.com${path}`,{method:body?'POST':'GET',headers:{'x-amz-access-token':token,'User-Agent':'HealthyMasterSales/1.0 (Language=JavaScript)','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(25000)});
   if(!response.ok) {
     const message=response.status===403?'Amazon denied access to this report. Check the app roles and seller authorization.':response.status===429?'Amazon is limiting requests. Wait a minute, then retry.':`Amazon could not complete the request (${response.status}).`;
     throw new AmazonError(response.status,message,response.headers.get('x-amzn-RequestId')??undefined);

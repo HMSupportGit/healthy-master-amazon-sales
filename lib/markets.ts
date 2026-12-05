@@ -4,6 +4,7 @@ export const markets = [
   {code:'MX', name:'Mexico', id:'A1AM78C64UM0Y8', region:'NA', currency:'MXN'},
   {code:'GB', name:'United Kingdom', id:'A1F83G8C2ARO7P', region:'EU', currency:'GBP'},
   {code:'BE', name:'Belgium', id:'AMEN7PMS3EDWL', region:'EU', currency:'EUR'},
+  {code:'IN', name:'India', id:'A21TJRUUN4KGV', region:'IN', currency:'INR'},
 ] as const;
 export const reportType = 'GET_SALES_AND_TRAFFIC_REPORT';
 export type Market = typeof markets[number];

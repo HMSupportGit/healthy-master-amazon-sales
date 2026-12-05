@@ -1,7 +1,7 @@
 import {amazon,AmazonError} from './amazon';
 import type {Market} from './markets';
 export type OrderMetrics={orders:number;orderItems:number;units:number;sales:number;currency:string;timeZone:string;checkedAt:string;days:{date:string;orders:number;orderItems:number;units:number;sales:number}[]};
-const zones:Record<string,string>={US:'America/Los_Angeles',CA:'America/Los_Angeles',MX:'America/Mexico_City',GB:'Europe/London',BE:'Europe/Brussels'};
+const zones:Record<string,string>={US:'America/Los_Angeles',CA:'America/Los_Angeles',MX:'America/Mexico_City',GB:'Europe/London',BE:'Europe/Brussels',IN:'Asia/Kolkata'};
 export function localMidnight(date:string,timeZone:string){
  const midnight=Date.parse(`${date}T00:00:00Z`);let instant=midnight;let offset='Z';
  for(let i=0;i<3;i++){const zone=new Intl.DateTimeFormat('en-US',{timeZone,timeZoneName:'longOffset'}).formatToParts(new Date(instant)).find(p=>p.type==='timeZoneName')!.value;offset=zone==='GMT'?'Z':zone.replace('GMT','');instant=Date.parse(`${date}T00:00:00${offset}`);}

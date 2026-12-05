@@ -1,0 +1,12 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+const c=Object.fromEntries(readFileSync('.dev.vars','utf8').trim().split(/\r?\n/).map(l=>{const i=l.indexOf('=');return [l.slice(0,i),JSON.parse(l.slice(i+1))];}));
+const auth=await fetch('https://api.amazon.com/auth/o2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:c.AMAZON_CLIENT_ID,client_secret:c.AMAZON_CLIENT_SECRET,refresh_token:c.AMAZON_REFRESH_TOKEN_NA})});
+if(!auth.ok)throw new Error(`Authentication status ${auth.status}`);
+const {access_token}=await auth.json();
+const headers={'x-amz-access-token':access_token,'Content-Type':'application/json'};
+const root='https://sellingpartnerapi-na.amazon.com';
+const p=new URLSearchParams({marketplaceIds:'ATVPDKIKX0DER',interval:'2026-11-01T00:00:00-07:00--2026-12-01T00:00:00-08:00',granularity:'Day',granularityTimeZone:'America/Los_Angeles'});
+const r=await fetch(`${root}/sales/v1/orderMetrics?${p}`,{headers});const metrics=await r.json();
+console.log('Sales metrics status',r.status);if(r.ok){writeFileSync('outputs/order-metrics-audit.json',JSON.stringify(metrics,null,2));console.log(JSON.stringify(metrics));}else console.log(metrics.errors?.map(e=>({code:e.code,message:e.message})));
+const report=await fetch(`${root}/reports/2021-06-30/reports`,{method:'POST',headers,body:JSON.stringify({reportType:'GET_SALES_AND_TRAFFIC_REPORT',marketplaceIds:['ATVPDKIKX0DER'],dataStartTime:'2026-11-01T00:00:00Z',dataEndTime:'2026-11-30T23:59:59Z',reportOptions:{dateGranularity:'DAY',asinGranularity:'SKU'}})});
+const body=await report.json();if(report.ok)writeFileSync('outputs/fresh-audit-report.json',JSON.stringify(body));console.log('Fresh report',report.status,body.reportId??body.errors?.map(e=>e.code));

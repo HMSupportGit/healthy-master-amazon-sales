@@ -1,0 +1,36 @@
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+import {existsSync,readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+const puppeteer=createRequire(new URL('../../.qa/package.json',import.meta.url))('puppeteer-core');
+const browser=await puppeteer.launch({executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
+try{
+ const page=await browser.newPage();await page.setViewport({width:1440,height:1000});
+ await page.goto('http://127.0.0.1:5173/signin-with-chatgpt?return_to=/',{waitUntil:'networkidle0'});
+ await page.goto('http://127.0.0.1:5173/?market=US&start=2026-11-01&end=2026-11-30',{waitUntil:'networkidle0'});
+ await page.waitForFunction(()=>document.querySelector('.orders-card strong')?.textContent==='74');
+ assert.ok((await page.$eval('.orders-explanation',e=>e.textContent)).includes('65 orders'));
+ await page.screenshot({path:'.hallmark/shots/colorful-overview.png',fullPage:true});
+ await page.click('nav button:nth-child(4)');
+ await page.waitForSelector('.inventory-page tbody tr');
+ assert.equal((await page.$$('.inventory-page tbody tr')).length,13);
+ assert.equal(await page.$('input[aria-label="Start date"]'),null,'Inventory must not imply a historical sales period');
+ await page.screenshot({path:'.hallmark/shots/inventory-desktop.png',fullPage:true});
+ await page.type('input[aria-label="Search inventory"]','no-such-sku');
+ await page.waitForFunction(()=>document.querySelectorAll('.inventory-page tbody tr').length===0);
+ await page.click('nav button:nth-child(5)');await page.waitForSelector('.inventory-page tbody tr');
+ assert.equal((await page.$$('.inventory-page tbody tr')).length,13);
+ const client=await browser.target().createCDPSession();await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:resolve('outputs'),eventsEnabled:true});
+ let filename='';client.on('Browser.downloadWillBegin',e=>{filename=e.suggestedFilename;});
+ const downloaded=new Promise((res,rej)=>{const timeout=setTimeout(()=>rej(new Error('SOH CSV download did not complete')),10000);client.on('Browser.downloadProgress',e=>{if(e.state==='completed'){clearTimeout(timeout);res(e);}});});
+ await page.click('.inventory-actions .primary');
+ await downloaded;assert.ok(filename.startsWith('SOH-US-'));assert.ok(existsSync(resolve('outputs',filename)));assert.ok(readFileSync(resolve('outputs',filename),'utf8').includes('SOH (available + reserved + unsellable)'));console.log('Downloaded',filename);
+ await page.click('.market-tabs button:nth-child(2)');await page.waitForFunction(()=>document.querySelectorAll('.inventory-page tbody tr').length===12);
+ await page.setViewport({width:390,height:844});await page.screenshot({path:'.hallmark/shots/soh-mobile.png',fullPage:true});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No mobile horizontal overflow');
+ await page.click('nav button:nth-child(6)');await page.waitForSelector('.advertising-grid');
+ assert.ok((await page.$eval('.advertising-grid',e=>e.textContent)).includes('Exact split not available'));
+ await page.click('.advertising-panel .section-heading button');await page.waitForSelector('.ads-setup');
+ await page.screenshot({path:'.hallmark/shots/ads-mobile.png',fullPage:true});
+ console.log('Passed: 74 order items/65 orders distinction, US/UK inventory, search, SOH download, Ads status, mobile overflow.');
+}finally{await browser.close();}

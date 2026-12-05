@@ -1,0 +1,5 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+const path='app/dashboard.tsx';let s=readFileSync(path,'utf8');
+s=s.replace("import PerformanceSummary from './performance-summary';","import PerformanceSummary from './performance-summary';\nimport OrderCount from './order-count';");
+s=s.replace("{view==='overview'&&<><PerformanceSummary", "{view==='overview'&&<><OrderCount market={market} start={start} end={end}/>{market==='US'&&data?.start==='2026-11-01'&&data?.end==='2026-11-30'&&<div className=\"reconciliation-note\"><strong>November reference sheet: figures differ</strong><p>Screenshot sales: $1,036.19. Amazon report: ${data.days.reduce((n,d)=>n+d.sales,0).toFixed(2)}. The reference sheet uses inconsistent order counts: on Nov 2 it shows 13 orders, while Amazon reports 6 orders / 13 units; on Nov 30 it shows 12 orders / 10 units, while Amazon reports 9 orders / 10 order items / 12 units.</p><button type=\"button\" className=\"text-button\" onClick={()=>setView('daily')}>Compare daily sales</button></div>}<PerformanceSummary");
+writeFileSync(path,s);

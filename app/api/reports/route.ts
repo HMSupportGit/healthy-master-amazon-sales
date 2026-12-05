@@ -1,0 +1,14 @@
+import { getChatGPTUser } from '../../chatgpt-auth';
+import { AmazonError, marketFor, dates, listReports, createReport, getReport } from '../../../lib/amazon';
+export const dynamic='force-dynamic';
+function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}});}
+function failure(e:unknown){return e instanceof AmazonError?json({error:e.message,requestId:e.requestId},e.status):json({error:'Unable to reach Amazon. Please retry.'},502);}
+export async function GET(request:Request){
+  if(!await getChatGPTUser())return json({error:'Sign in to view your Amazon reports.'},401);
+  try {const u=new URL(request.url);const m=marketFor(u.searchParams.get('market'));const id=u.searchParams.get('id');return json(id?await getReport(m,id):{reports:await listReports(m),checkedAt:new Date().toISOString()});}catch(e){return failure(e);}
+}
+export async function POST(request:Request){
+  if(!await getChatGPTUser())return json({error:'Sign in to sync your Amazon reports.'},401);
+  if(request.headers.get('origin')!==new URL(request.url).origin)return json({error:'Invalid request origin.'},403);
+  try {const body=await request.json() as {market:string;start:string;end:string};const m=marketFor(body.market);const {start,end}=dates(body.start,body.end);return json(await createReport(m,start,end));}catch(e){return failure(e);}
+}

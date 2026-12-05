@@ -1,0 +1,1 @@
+﻿import {readFileSync,writeFileSync} from 'node:fs';let s=readFileSync('scripts/check-walmart.mjs','utf8').replace('/v3/orders?limit=1&','/v3/orders?shipNodeType=WFSFulfilled&limit=1&');writeFileSync('scripts/check-walmart-wfs-orders.mjs',s);

@@ -1,0 +1,1 @@
+﻿import {readFileSync,writeFileSync} from 'node:fs';const p='app/dashboard.tsx';let s=readFileSync(p,'utf8');s=s.replace('</span></button>)}</nav>','</span></button>)}<a className="nav-link walmart-link" href="/walmart"><Globe2 size={24}/><span>Walmart US</span></a></nav>');writeFileSync(p,s);

@@ -1,0 +1,1 @@
+{"scanned":"2026-12-03","findings":{"framework":"New Sites Vinext starter","material":"Amazon SP-API credentials supplied in parent Config; real US sales report verified","existingDesign":"None"},"preserve":["Config outside source checkout","Private access"],"introduce":["Coral app palette","Horizontal workspace navigation","Sales ledger","Server-only report integration"]}

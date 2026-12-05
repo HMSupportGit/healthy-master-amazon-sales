@@ -1,0 +1,14 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+const path='app/dashboard.tsx';let s=readFileSync(path,'utf8');
+s=s.replace("import CostPanel from './cost-panel';","import CostPanel from './cost-panel';\nimport PerformanceSummary from './performance-summary';");
+s=s.replace("const busy=loading||syncing||!!pending;const stats=", "const busy=loading||syncing||!!pending;const stats=");
+const from='<div className={`stats-row ${loading?\'is-loading\':\'\'}`}';
+const start=s.indexOf(from);const end=s.indexOf('<div className="overview-grid">',start);
+if(start<0||end<0)throw new Error('Summary marker missing');
+s=s.slice(0,start)+'<PerformanceSummary data={data} money={money} currency={fx.currency} loading={loading}/>'+s.slice(end);
+s=s.replace('<span>Healthy Master<span className="brand-caption">Commerce intelligence</span></span>','<span className="brand-wordmark">Healthy Master<span className="brand-caption">Commerce intelligence</span></span>');
+s=s.replace("onClick={()=>setView(v)}>{v===", "onClick={()=>setView(v)}>{v==='overview'?<BarChart3 size={24}/>:v==='products'?<Package size={24}/>:v==='daily'?<CalendarDays size={24}/>:<FileClock size={24}/>}<span>{v===");
+s=s.replace("?'Daily ledger':'Reports'}</button>","?'Daily ledger':'Reports'}</span></button>");
+s=s.replace('<div className="workspace-context"><span>Workspace / {m.name}</span><span><ShieldCheck size={14}/> Live Amazon reporting</span></div>','<div className="workspace-context"><div><span className="eyebrow">WELCOME BACK</span><h2>Healthy Master<span className="welcome-dot">.</span></h2></div><span><ShieldCheck size={16}/> Private Amazon workspace</span></div>');
+s=s.replace("view==='products'?'Find the products behind your sales and traffic.':'Request, track and open your sales reports.'", "view==='products'?'Find the products behind your sales and traffic.':view==='daily'?'Day-by-day sales, with your reference sheet alongside.':'Request, track and open your sales reports.'");
+writeFileSync(path,s);

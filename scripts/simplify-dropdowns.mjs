@@ -1,0 +1,18 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+let p='app/dashboard.tsx',s=readFileSync(p,'utf8');
+s=s.replace("import InventoryPage from './inventory-page';","import InventoryPage from './inventory-page';\nimport Dropdown from './dropdown';");
+s=s.replace("|'soh'",'').replace("soh:'SOH report',",'').replaceAll("'inventory','soh'","'inventory'").replace("view==='soh'?'Stock on hand report':",'').replace("||view==='soh'",'').replace("v==='soh'?<ClipboardList size={24}/>:",'');
+s=s.replace("if(['overview'","if(p.get('view')==='soh')setView('inventory');if(['overview'");
+s=s.replace(/\s*\{view==='soh'&&<InventoryPage[^\n]+\n/,'\n');
+function replaceSelect(text,label,replacement){const at=text.indexOf(`<select aria-label="${label}"`);if(at<0)throw new Error(label);const end=text.indexOf('</select>',at)+9;return text.slice(0,at)+replacement+text.slice(end);}
+s=replaceSelect(s,'Marketplace','<Dropdown label="Marketplace" value={market} disabled={syncing||!!pending} onChange={v=>{setMarket(v);setSyncing(false);}} options={markets.map(m=>({value:m.code,label:`${m.name} (${m.currency})`}))}/>');
+s=replaceSelect(s,'Display currency','<Dropdown label="Display currency" value={fx.inr?"INR":"native"} onChange={v=>fx.setInr(v==="INR")} options={[{value:"native",label:m.currency},{value:"INR",label:"INR · Indian Rupee"}]}/>');
+s=replaceSelect(s,'Sort products','<Dropdown label="Sort products" value={sort} onChange={v=>{setSort(v as typeof sort);setPage(1);}} options={[{value:"sales",label:"Highest sales"},{value:"units",label:"Most units"},{value:"sessions",label:"Most sessions"}]}/>');
+s=s.replaceAll('<ChevronDown size={14}/>','').replaceAll('<ChevronDown size={16}/>','');
+s=s.replace(/<label className="(market-picker[^"\n]*|select-shell)">([\s\S]*?)<\/label>/g,'<div className="$1">$2</div>');writeFileSync(p,s);
+p='app/inventory-page.tsx';s=readFileSync(p,'utf8');s=s.replace("import type {InventorySnapshot}","import Dropdown from './dropdown';\nimport type {InventorySnapshot}");s=s.replace('({market,soh=false}:{market:string;soh?:boolean})','({market}:{market:string})').replace("${soh?'SOH':'inventory'}","inventory").replace("{soh?'Stock on hand report':'Inventory tracker'}",'Inventory tracker').replace("{soh?'SOH':'inventory'}",'inventory').replace("{soh?'SOH calculation':'Stock coverage'}",'Stock coverage');
+s=replaceSelect(s,'Stock filter','<Dropdown label="Stock filter" value={filter} onChange={setFilter} options={[{value:"all",label:"All stock"},{value:"low",label:"Low stock"},{value:"out",label:"Out of stock"},{value:"inbound",label:"Inbound stock"}]}/>');s=s.replace(/<label className="select-shell">([\s\S]*?)<\/label>/g,'<div className="select-shell">$1</div>');writeFileSync(p,s);
+p='app/advertising-panel.tsx';s=readFileSync(p,'utf8').replace("import {Megaphone","import Dropdown from './dropdown';\nimport {Megaphone");
+s=s.replace(/<select value={scope}[\s\S]*?<\/select>/,'<Dropdown label="Campaign coverage" value={scope} onChange={setScope} options={["Sponsored Products","Sponsored Brands","Sponsored Display","All sponsored ads","Unspecified"].map(v=>({value:v,label:v}))}/>');
+s=s.replace(/<select value={window}[\s\S]*?<\/select>/,'<Dropdown label="Attribution window" value={window} onChange={setWindow} options={["7-day","14-day","30-day","Unspecified"].map(v=>({value:v,label:v}))}/>');
+s=s.replace('<label>Campaign coverage','<div className="ads-select-field">Campaign coverage').replace('<label>Attribution window','<div className="ads-select-field">Attribution window').replaceAll('label:v}))}/></label>','label:v}))}/></div>');writeFileSync(p,s);

@@ -1,0 +1,30 @@
+import {createRequire} from 'node:module';
+const puppeteer=createRequire(new URL('../../.qa/package.json',import.meta.url))('puppeteer-core');
+import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
+const browser=await puppeteer.launch({executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true});
+try{
+ const page=await browser.newPage();await page.setViewport({width:1440,height:1000});
+ await page.goto('http://127.0.0.1:5173/signin-with-chatgpt?return_to=/',{waitUntil:'networkidle0'});
+ await page.goto('http://127.0.0.1:5173/?market=US&start=2026-11-01&end=2026-11-30',{waitUntil:'networkidle0'});
+ await page.waitForFunction(()=>document.querySelector('.main-stat strong')?.textContent==='$1,022.20');
+ await page.waitForFunction(()=>document.querySelector('.orders-card strong')?.textContent==='74');
+ await page.select('select[aria-label="Display currency"]','INR');
+ await page.waitForFunction(()=>document.querySelector('.fx-strip')?.textContent.includes('1 USD ='));
+ assert.ok((await page.$eval('.main-stat strong',e=>e.textContent)).includes('₹'));
+ mkdirSync('.hallmark/shots',{recursive:true});await page.screenshot({path:'.hallmark/shots/us-inr-desktop.png',fullPage:true});
+ await page.click('.market-tabs button:nth-child(2)');
+ await page.waitForFunction(()=>document.querySelector('.fx-strip')?.textContent.includes('1 GBP =')&&document.querySelector('.main-stat strong')?.textContent.includes('₹')&&document.querySelector('.volume-card strong')?.textContent==='4');
+ await page.select('select[aria-label="Display currency"]','native');
+ assert.equal(await page.$eval('.main-stat strong',e=>e.textContent),'£55.96');
+ await page.waitForFunction(()=>document.querySelector('.orders-card strong')?.textContent==='4');
+ await page.setViewport({width:390,height:844});await page.screenshot({path:'.hallmark/shots/uk-mobile.png',fullPage:true});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'No page overflow');
+ await page.click('.market-tabs button:first-child');
+ await page.waitForFunction(()=>document.querySelector('.main-stat strong')?.textContent==='$1,022.20');
+ await page.click('nav button:nth-child(3)');
+ await page.waitForSelector('.daily-sales tbody tr');
+ assert.equal((await page.$$('.daily-sales tbody tr')).length,30);
+ await page.setViewport({width:1440,height:1000});await page.screenshot({path:'.hallmark/shots/us-daily.png',fullPage:true});
+ console.log('Passed: US/UK switching, INR/native conversion, daily comparison, mobile overflow.');
+}finally{await browser.close();}

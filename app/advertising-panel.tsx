@@ -103,7 +103,7 @@ export default function AdvertisingPanel({
           return;
         }
 
-        if (data.reportId && polls < 12) {
+        if (data.reportId && polls < 36) {
           timer = setTimeout(() => void load(data.reportId, polls + 1), 5000);
           return;
         }

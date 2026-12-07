@@ -103,6 +103,12 @@ async function adsFetch<T>(
   });
   if (!response.ok) {
     const text = await response.text().catch(() => '');
+    if (response.status === 425) {
+      const match = text.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      if (match) {
+        return { reportId: match[1], status: 'PENDING' } as T;
+      }
+    }
     const msg =
       response.status === 401 || response.status === 403
         ? 'Amazon Ads denied access. Ensure advertising::campaign_management scope is assigned and authorized.'

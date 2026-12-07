@@ -208,7 +208,7 @@ export async function pollAdsReport(
   }
 
   if (statusRes.status !== 'COMPLETED' || !statusRes.url) {
-    return { status: statusRes.status, data: null };
+    return { reportId, status: statusRes.status, data: null };
   }
 
   const download = await fetch(statusRes.url, { signal: AbortSignal.timeout(25000) });

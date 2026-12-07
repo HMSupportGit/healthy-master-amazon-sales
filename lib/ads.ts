@@ -128,7 +128,9 @@ export async function getAdsProfile(m: Market): Promise<AdsProfile> {
     cached = { profiles, expires: Date.now() + 300_000 };
     profileCache.set(cacheKey, cached);
   }
-  const match = cached.profiles.find((p) => p.countryCode === m.code);
+  const match = cached.profiles.find(
+    (p) => p.countryCode === m.code || (m.code === 'GB' && p.countryCode === 'UK')
+  );
   if (!match) {
     throw new AdsError(
       404,

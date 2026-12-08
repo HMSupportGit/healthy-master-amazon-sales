@@ -42,6 +42,25 @@ type AdsProfile = {
 let tokenCache: { value: string; expires: number } | null = null;
 const profileCache = new Map<string, { expires: number; profiles: AdsProfile[] }>();
 const reportCache = new Map<string, { expires: number; data: AdsSummary }>();
+const batchJobs = new Map<
+  string,
+  Array<{ start: string; end: string; reportId?: string; data?: AdsSummary }>
+>();
+
+function splitIntoChunks(start: string, end: string, maxDays = 31) {
+  const chunks: Array<{ start: string; end: string }> = [];
+  let cur = Date.parse(`${start}T00:00:00Z`);
+  const last = Date.parse(`${end}T00:00:00Z`);
+  while (cur <= last) {
+    const chunkEnd = Math.min(last, cur + (maxDays - 1) * 86400_000);
+    chunks.push({
+      start: new Date(cur).toISOString().slice(0, 10),
+      end: new Date(chunkEnd).toISOString().slice(0, 10),
+    });
+    cur = chunkEnd + 86400_000;
+  }
+  return chunks;
+}
 
 let adsSchemaReady: Promise<void> | null = null;
 async function ensureAdsSchema() {
@@ -347,6 +366,44 @@ export async function requestAdsReport(
     return { status: 'COMPLETED' as const, data: dbCached };
   }
 
+  const chunks = splitIntoChunks(start, end, 31);
+  if (chunks.length > 1) {
+    const entries: Array<{ start: string; end: string; reportId?: string; data?: AdsSummary }> = [];
+    for (const c of chunks) {
+      const cDb = await readAdsFromDb(m.code, timeUnit, c.start, c.end);
+      if (cDb) {
+        entries.push({ ...c, data: cDb });
+      } else {
+        const req = await requestSingleAdsReport(m, c.start, c.end, timeUnit);
+        entries.push({ ...c, reportId: req.reportId });
+      }
+    }
+    if (entries.every((e) => e.data)) {
+      const merged = mergeAdsSummaries(
+        m.code,
+        start,
+        end,
+        timeUnit,
+        entries.map((e) => e.data!)
+      );
+      reportCache.set(cacheKey, { expires: Date.now() + 300_000, data: merged });
+      await saveAdsToDb(m.code, timeUnit, start, end, merged);
+      return { status: 'COMPLETED' as const, data: merged };
+    }
+    const batchId = `batch:${crypto.randomUUID()}`;
+    batchJobs.set(batchId, entries);
+    return { reportId: batchId, profileId: '', status: 'PENDING' };
+  }
+
+  return requestSingleAdsReport(m, start, end, timeUnit);
+}
+
+async function requestSingleAdsReport(
+  m: Market,
+  start: string,
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY'
+) {
   const profile = await getAdsProfile(m);
   const profileId = String(profile.profileId);
 
@@ -384,12 +441,91 @@ export async function requestAdsReport(
   };
 }
 
+function mergeAdsSummaries(
+  marketCode: string,
+  start: string,
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY',
+  parts: AdsSummary[]
+): AdsSummary {
+  const totals = parts.reduce(
+    (a, p) => ({
+      spend: a.spend + p.spend,
+      purchases: a.purchases + p.purchases,
+      sales: a.sales + p.sales,
+      impressions: a.impressions + p.impressions,
+      clicks: a.clicks + p.clicks,
+    }),
+    { spend: 0, purchases: 0, sales: 0, impressions: 0, clicks: 0 }
+  );
+  const days =
+    timeUnit === 'DAILY'
+      ? parts.flatMap((p) => p.days ?? []).sort((a, b) => a.date.localeCompare(b.date))
+      : undefined;
+
+  return {
+    profileId: parts[0]?.profileId ?? '',
+    countryCode: parts[0]?.countryCode ?? marketCode,
+    currencyCode: parts[0]?.currencyCode ?? 'USD',
+    ...totals,
+    ...(days ? { days } : {}),
+    start,
+    end,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 export async function pollAdsReport(
   m: Market,
   reportId: string,
   start: string,
   end: string,
   timeUnit: 'SUMMARY' | 'DAILY' = 'SUMMARY'
+) {
+  const cacheKey = `${m.code}:${timeUnit}:${start}:${end}`;
+  const cached = reportCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) {
+    return { status: 'COMPLETED' as const, data: cached.data };
+  }
+
+  if (reportId.startsWith('batch:')) {
+    const entries = batchJobs.get(reportId);
+    if (!entries) {
+      return requestAdsReport(m, start, end, timeUnit);
+    }
+    for (const entry of entries) {
+      if (!entry.data && entry.reportId) {
+        const res = await pollSingleAdsReport(m, entry.reportId, entry.start, entry.end, timeUnit);
+        if (res.data) {
+          entry.data = res.data;
+        }
+      }
+    }
+    if (entries.every((e) => e.data)) {
+      const merged = mergeAdsSummaries(
+        m.code,
+        start,
+        end,
+        timeUnit,
+        entries.map((e) => e.data!)
+      );
+      batchJobs.delete(reportId);
+      reportCache.set(cacheKey, { expires: Date.now() + 300_000, data: merged });
+      await saveAdsToDb(m.code, timeUnit, start, end, merged);
+      return { status: 'COMPLETED' as const, data: merged };
+    }
+    return { reportId, status: 'PENDING', data: null };
+  }
+
+  return pollSingleAdsReport(m, reportId, start, end, timeUnit);
+}
+
+async function pollSingleAdsReport(
+  m: Market,
+  reportId: string,
+  start: string,
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY'
 ) {
   const cacheKey = `${m.code}:${timeUnit}:${start}:${end}`;
   const cached = reportCache.get(cacheKey);

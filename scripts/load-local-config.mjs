@@ -59,6 +59,11 @@ if (inClientId || inClientSecret || inRefresh) {
   values.AMAZON_REFRESH_TOKEN_IN = inRefresh;
 }
 
+const vendorRefresh = indiaFields['Amazon Now'] ?? globalFields['Amazon Now'];
+if (vendorRefresh) {
+  values.AMAZON_REFRESH_TOKEN_VENDOR = vendorRefresh;
+}
+
 const envLocalUrl = new URL('../.env.local', import.meta.url);
 const existingLines = existsSync(envLocalUrl)
   ? readFileSync(envLocalUrl, 'utf8')

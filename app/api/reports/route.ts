@@ -1,5 +1,6 @@
 import { getChatGPTUser } from '../../chatgpt-auth';
 import { AmazonError, marketFor, dates, listReports, createReport, getReport } from '../../../lib/amazon';
+import { readSalesFromDb } from '../../../lib/sales-cache';
 export const dynamic='force-dynamic';
 function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}});}
 function failure(e:unknown){return e instanceof AmazonError?json({error:e.message,requestId:e.requestId},e.status):json({error:'Unable to reach Amazon. Please retry.'},502);}
@@ -21,7 +22,15 @@ function isSameOrigin(request:Request):boolean{
 }
 export async function GET(request:Request){
   if(!await getChatGPTUser())return json({error:'Sign in to view your Amazon reports.'},401);
-  try {const u=new URL(request.url);const m=marketFor(u.searchParams.get('market'));const id=u.searchParams.get('id');return json(id?await getReport(m,id):{reports:await listReports(m),checkedAt:new Date().toISOString()});}catch(e){return failure(e);}
+  try {
+    const u=new URL(request.url);
+    const m=marketFor(u.searchParams.get('market'));
+    const id=u.searchParams.get('id');
+    if(id) return json(await getReport(m,id));
+    const s=u.searchParams.get('start'), e=u.searchParams.get('end');
+    const cachedData = s && e ? await readSalesFromDb(m.code, s, e) : null;
+    return json({reports:await listReports(m), cachedData, checkedAt:new Date().toISOString()});
+  }catch(e){return failure(e);}
 }
 export async function POST(request:Request){
   if(!await getChatGPTUser())return json({error:'Sign in to sync your Amazon reports.'},401);

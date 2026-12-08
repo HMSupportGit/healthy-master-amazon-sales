@@ -59,6 +59,20 @@ async function ensureAdsSchema() {
           PRIMARY KEY (market, time_unit, start_date, end_date)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS ads_daily_cache (
+          market VARCHAR(16) NOT NULL,
+          day CHAR(10) NOT NULL,
+          currency VARCHAR(8) NOT NULL,
+          spend DOUBLE NOT NULL DEFAULT 0,
+          purchases INT NOT NULL DEFAULT 0,
+          sales DOUBLE NOT NULL DEFAULT 0,
+          impressions INT NOT NULL DEFAULT 0,
+          clicks INT NOT NULL DEFAULT 0,
+          fetched_at VARCHAR(40) NOT NULL,
+          PRIMARY KEY (market, day)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
     })().catch((err) => {
       adsSchemaReady = null;
       throw err;
@@ -68,6 +82,16 @@ async function ensureAdsSchema() {
 }
 
 type AdsCacheRow = RowDataPacket & { payload: string; fetched_at: string };
+type AdsBoundsRow = RowDataPacket & { min_day: string | null; max_day: string | null };
+type AdsDailyDbRow = RowDataPacket & {
+  day: string;
+  currency: string;
+  spend: number;
+  purchases: number;
+  sales: number;
+  impressions: number;
+  clicks: number;
+};
 
 async function readAdsFromDb(
   market: string,
@@ -78,18 +102,65 @@ async function readAdsFromDb(
   try {
     await ensureAdsSchema();
     const pool = getMysqlPool();
+    const today = new Date().toISOString().slice(0, 10);
+
     const [rows] = await pool.execute<AdsCacheRow[]>(
       'SELECT payload, fetched_at FROM ads_reports_cache WHERE market = ? AND time_unit = ? AND start_date = ? AND end_date = ? LIMIT 1',
       [market, timeUnit, start, end]
     );
     const row = rows[0];
-    if (!row) return null;
-    const today = new Date().toISOString().slice(0, 10);
-    // Historical ranges (< today) never change; current-day ranges refresh every 30 min.
-    if (end >= today && Date.now() - Date.parse(row.fetched_at) > 30 * 60_000) {
-      return null;
+    if (row) {
+      if (end < today || Date.now() - Date.parse(row.fetched_at) <= 30 * 60_000) {
+        return JSON.parse(row.payload) as AdsSummary;
+      }
     }
-    return JSON.parse(row.payload) as AdsSummary;
+
+    // Sub-range slice from ads_daily_cache if covered by synced bounds
+    const [boundsRows] = await pool.execute<AdsBoundsRow[]>(
+      'SELECT MIN(day) AS min_day, MAX(day) AS max_day FROM ads_daily_cache WHERE market = ?',
+      [market]
+    );
+    const bounds = boundsRows[0];
+    if (!bounds?.min_day || !bounds?.max_day) return null;
+    if (start < bounds.min_day || end > bounds.max_day) return null;
+    if (end >= today) return null;
+
+    const [dayRows] = await pool.execute<AdsDailyDbRow[]>(
+      'SELECT day, currency, spend, purchases, sales, impressions, clicks FROM ads_daily_cache WHERE market = ? AND day >= ? AND day <= ? ORDER BY day ASC',
+      [market, start, end]
+    );
+    if (!dayRows.length) return null;
+
+    const days: AdsDay[] = dayRows.map((r) => ({
+      date: r.day,
+      spend: Number(r.spend) || 0,
+      purchases: Number(r.purchases) || 0,
+      sales: Number(r.sales) || 0,
+      impressions: Number(r.impressions) || 0,
+      clicks: Number(r.clicks) || 0,
+    }));
+
+    const totals = days.reduce(
+      (a, d) => ({
+        spend: a.spend + d.spend,
+        purchases: a.purchases + d.purchases,
+        sales: a.sales + d.sales,
+        impressions: a.impressions + d.impressions,
+        clicks: a.clicks + d.clicks,
+      }),
+      { spend: 0, purchases: 0, sales: 0, impressions: 0, clicks: 0 }
+    );
+
+    return {
+      profileId: 'mysql-daily-cache',
+      countryCode: market,
+      currencyCode: dayRows[0].currency,
+      ...totals,
+      ...(timeUnit === 'DAILY' ? { days } : {}),
+      start,
+      end,
+      checkedAt: new Date().toISOString(),
+    };
   } catch {
     return null;
   }
@@ -113,6 +184,37 @@ async function saveAdsToDb(
          fetched_at = VALUES(fetched_at)`,
       [market, timeUnit, start, end, JSON.stringify(data), data.checkedAt]
     );
+
+    if (timeUnit === 'DAILY' && data.days && data.days.length > 0) {
+      const placeholders = data.days.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+      const values: (string | number)[] = [];
+      for (const d of data.days) {
+        values.push(
+          market,
+          d.date.slice(0, 10),
+          data.currencyCode,
+          d.spend,
+          d.purchases,
+          d.sales,
+          d.impressions,
+          d.clicks,
+          data.checkedAt
+        );
+      }
+      await pool.execute(
+        `INSERT INTO ads_daily_cache (market, day, currency, spend, purchases, sales, impressions, clicks, fetched_at)
+         VALUES ${placeholders}
+         ON DUPLICATE KEY UPDATE
+           currency = VALUES(currency),
+           spend = VALUES(spend),
+           purchases = VALUES(purchases),
+           sales = VALUES(sales),
+           impressions = VALUES(impressions),
+           clicks = VALUES(clicks),
+           fetched_at = VALUES(fetched_at)`,
+        values
+      );
+    }
   } catch {
     // Non-fatal if MySQL is not configured locally
   }

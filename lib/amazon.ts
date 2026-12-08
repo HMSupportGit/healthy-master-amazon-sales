@@ -1,4 +1,5 @@
 import { markets, reportType, type Market, type SalesData } from './markets';
+import { saveSalesToDb } from './sales-cache';
 
 type Secrets = {
   AMAZON_CLIENT_ID?:string;
@@ -88,5 +89,6 @@ export async function getReport(m:Market,id:string) {
     products:(raw.salesAndTrafficByAsin??[]).map((x:any)=>({asin:x.childAsin??x.parentAsin??'',sku:x.sku??'',sales:finite(x.salesByAsin?.orderedProductSales?.amount),units:finite(x.salesByAsin?.unitsOrdered),sessions:finite(x.trafficByAsin?.sessions),conversion:finite(x.trafficByAsin?.unitSessionPercentage),buyBox:finite(x.trafficByAsin?.buyBoxPercentage)}))};
   if(documentCache.size>=5) documentCache.delete(documentCache.keys().next().value!);
   documentCache.set(cacheKey,{value:data,expires:Date.now()+300000});
+  await saveSalesToDb(m.code, data);
   return {report:r,data};
 }

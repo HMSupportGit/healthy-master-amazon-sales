@@ -374,8 +374,12 @@ export async function requestAdsReport(
       if (cDb) {
         entries.push({ ...c, data: cDb });
       } else {
-        const req = await requestSingleAdsReport(m, c.start, c.end, timeUnit);
-        entries.push({ ...c, reportId: req.reportId });
+        const req = await requestSingleAdsReportWithRetention(m, c.start, c.end, timeUnit);
+        if ('data' in req) {
+          entries.push({ ...c, data: req.data });
+        } else {
+          entries.push({ ...c, reportId: req.reportId });
+        }
       }
     }
     if (entries.every((e) => e.data)) {
@@ -395,7 +399,48 @@ export async function requestAdsReport(
     return { reportId: batchId, profileId: '', status: 'PENDING' };
   }
 
-  return requestSingleAdsReport(m, start, end, timeUnit);
+  return requestSingleAdsReportWithRetention(m, start, end, timeUnit);
+}
+
+async function requestSingleAdsReportWithRetention(
+  m: Market,
+  start: string,
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY'
+): Promise<{ reportId: string; profileId: string; status: string } | { status: 'COMPLETED'; data: AdsSummary }> {
+  try {
+    return await requestSingleAdsReport(m, start, end, timeUnit);
+  } catch (err) {
+    if (err instanceof AdsError && err.status === 400) {
+      const match = err.message.match(/retention start date \((\d{4}-\d{2}-\d{2})\)/i);
+      if (match) {
+        const minDate = match[1];
+        if (end < minDate) {
+          return {
+            status: 'COMPLETED',
+            data: {
+              profileId: '',
+              countryCode: m.code,
+              currencyCode: m.currency,
+              spend: 0,
+              purchases: 0,
+              sales: 0,
+              impressions: 0,
+              clicks: 0,
+              ...(timeUnit === 'DAILY' ? { days: [] } : {}),
+              start,
+              end,
+              checkedAt: new Date().toISOString(),
+            },
+          };
+        }
+        if (start < minDate) {
+          return requestSingleAdsReport(m, minDate, end, timeUnit);
+        }
+      }
+    }
+    throw err;
+  }
 }
 
 async function requestSingleAdsReport(

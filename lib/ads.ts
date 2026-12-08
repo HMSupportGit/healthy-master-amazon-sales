@@ -39,7 +39,7 @@ type AdsProfile = {
   accountInfo?: { name?: string; type?: string };
 };
 
-let tokenCache: { value: string; expires: number } | null = null;
+const tokenCache = new Map<string, { value: string; expires: number }>();
 const profileCache = new Map<string, { expires: number; profiles: AdsProfile[] }>();
 const reportCache = new Map<string, { expires: number; data: AdsSummary }>();
 const batchJobs = new Map<
@@ -239,7 +239,17 @@ async function saveAdsToDb(
   }
 }
 
-function adsConfig() {
+function adsConfig(region: Market['region']) {
+  if (region === 'IN' && process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim()) {
+    const clientId = process.env.AMAZON_ADS_CLIENT_ID_IN?.trim() || process.env.AMAZON_ADS_CLIENT_ID?.trim();
+    const clientSecret =
+      process.env.AMAZON_ADS_CLIENT_SECRET_IN?.trim() || process.env.AMAZON_ADS_CLIENT_SECRET?.trim();
+    const refreshToken = process.env.AMAZON_ADS_REFRESH_TOKEN_IN.trim();
+    if (!clientId || !clientSecret) {
+      throw new AdsError(503, 'Amazon India Ads client ID/secret are missing.');
+    }
+    return { key: 'IN', clientId, clientSecret, refreshToken };
+  }
   const clientId = process.env.AMAZON_ADS_CLIENT_ID?.trim();
   const clientSecret = process.env.AMAZON_ADS_CLIENT_SECRET?.trim();
   const refreshToken = process.env.AMAZON_ADS_REFRESH_TOKEN?.trim();
@@ -249,7 +259,7 @@ function adsConfig() {
       'Amazon Ads credentials are not configured on this server (AMAZON_ADS_CLIENT_ID, AMAZON_ADS_CLIENT_SECRET, AMAZON_ADS_REFRESH_TOKEN).'
     );
   }
-  return { clientId, clientSecret, refreshToken };
+  return { key: 'GLOBAL', clientId, clientSecret, refreshToken };
 }
 
 function adsBaseUrl(region: Market['region']): string {
@@ -258,11 +268,12 @@ function adsBaseUrl(region: Market['region']): string {
     : 'https://advertising-api-eu.amazon.com';
 }
 
-async function getAdsAccessToken(): Promise<string> {
-  if (tokenCache && tokenCache.expires > Date.now()) {
-    return tokenCache.value;
+async function getAdsAccessToken(region: Market['region']): Promise<string> {
+  const { key, clientId, clientSecret, refreshToken } = adsConfig(region);
+  const cached = tokenCache.get(key);
+  if (cached && cached.expires > Date.now()) {
+    return cached.value;
   }
-  const { clientId, clientSecret, refreshToken } = adsConfig();
   const response = await fetch('https://api.amazon.com/auth/o2/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -278,10 +289,10 @@ async function getAdsAccessToken(): Promise<string> {
     throw new AdsError(response.status, 'Amazon Ads authentication failed. Check server credentials.');
   }
   const data = (await response.json()) as { access_token: string; expires_in: number };
-  tokenCache = {
+  tokenCache.set(key, {
     value: data.access_token,
     expires: Date.now() + (data.expires_in - 120) * 1000,
-  };
+  });
   return data.access_token;
 }
 
@@ -290,8 +301,8 @@ async function adsFetch<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; profileId?: string; body?: unknown } = {}
 ): Promise<T> {
-  const { clientId } = adsConfig();
-  const token = await getAdsAccessToken();
+  const { clientId } = adsConfig(region);
+  const token = await getAdsAccessToken(region);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     'Amazon-Advertising-API-ClientId': clientId,
@@ -329,7 +340,7 @@ async function adsFetch<T>(
 }
 
 export async function getAdsProfile(m: Market): Promise<AdsProfile> {
-  const cacheKey = m.region === 'NA' ? 'NA' : 'EU';
+  const cacheKey = m.region === 'NA' ? 'NA' : m.region === 'IN' && process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim() ? 'IN' : 'EU';
   let cached = profileCache.get(cacheKey);
   if (!cached || cached.expires <= Date.now()) {
     const profiles = await adsFetch<AdsProfile[]>(m.region, '/v2/profiles');

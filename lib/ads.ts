@@ -1,4 +1,6 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import type { Market } from './markets';
+import { getMysqlPool } from './mysql';
 
 export class AdsError extends Error {
   constructor(public status: number, message: string) {
@@ -40,6 +42,81 @@ type AdsProfile = {
 let tokenCache: { value: string; expires: number } | null = null;
 const profileCache = new Map<string, { expires: number; profiles: AdsProfile[] }>();
 const reportCache = new Map<string, { expires: number; data: AdsSummary }>();
+
+let adsSchemaReady: Promise<void> | null = null;
+async function ensureAdsSchema() {
+  if (!adsSchemaReady) {
+    adsSchemaReady = (async () => {
+      const pool = getMysqlPool();
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS ads_reports_cache (
+          market VARCHAR(16) NOT NULL,
+          time_unit VARCHAR(16) NOT NULL,
+          start_date CHAR(10) NOT NULL,
+          end_date CHAR(10) NOT NULL,
+          payload LONGTEXT NOT NULL,
+          fetched_at VARCHAR(40) NOT NULL,
+          PRIMARY KEY (market, time_unit, start_date, end_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    })().catch((err) => {
+      adsSchemaReady = null;
+      throw err;
+    });
+  }
+  await adsSchemaReady;
+}
+
+type AdsCacheRow = RowDataPacket & { payload: string; fetched_at: string };
+
+async function readAdsFromDb(
+  market: string,
+  timeUnit: 'SUMMARY' | 'DAILY',
+  start: string,
+  end: string
+): Promise<AdsSummary | null> {
+  try {
+    await ensureAdsSchema();
+    const pool = getMysqlPool();
+    const [rows] = await pool.execute<AdsCacheRow[]>(
+      'SELECT payload, fetched_at FROM ads_reports_cache WHERE market = ? AND time_unit = ? AND start_date = ? AND end_date = ? LIMIT 1',
+      [market, timeUnit, start, end]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    // Historical ranges (< today) never change; current-day ranges refresh every 30 min.
+    if (end >= today && Date.now() - Date.parse(row.fetched_at) > 30 * 60_000) {
+      return null;
+    }
+    return JSON.parse(row.payload) as AdsSummary;
+  } catch {
+    return null;
+  }
+}
+
+async function saveAdsToDb(
+  market: string,
+  timeUnit: 'SUMMARY' | 'DAILY',
+  start: string,
+  end: string,
+  data: AdsSummary
+) {
+  try {
+    await ensureAdsSchema();
+    const pool = getMysqlPool();
+    await pool.execute(
+      `INSERT INTO ads_reports_cache (market, time_unit, start_date, end_date, payload, fetched_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         payload = VALUES(payload),
+         fetched_at = VALUES(fetched_at)`,
+      [market, timeUnit, start, end, JSON.stringify(data), data.checkedAt]
+    );
+  } catch {
+    // Non-fatal if MySQL is not configured locally
+  }
+}
 
 function adsConfig() {
   const clientId = process.env.AMAZON_ADS_CLIENT_ID?.trim();
@@ -162,6 +239,12 @@ export async function requestAdsReport(
     return { status: 'COMPLETED' as const, data: cached.data };
   }
 
+  const dbCached = await readAdsFromDb(m.code, timeUnit, start, end);
+  if (dbCached) {
+    reportCache.set(cacheKey, { expires: Date.now() + 300_000, data: dbCached });
+    return { status: 'COMPLETED' as const, data: dbCached };
+  }
+
   const profile = await getAdsProfile(m);
   const profileId = String(profile.profileId);
 
@@ -210,6 +293,12 @@ export async function pollAdsReport(
   const cached = reportCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return { status: 'COMPLETED' as const, data: cached.data };
+  }
+
+  const dbCached = await readAdsFromDb(m.code, timeUnit, start, end);
+  if (dbCached) {
+    reportCache.set(cacheKey, { expires: Date.now() + 300_000, data: dbCached });
+    return { status: 'COMPLETED' as const, data: dbCached };
   }
 
   const profile = await getAdsProfile(m);
@@ -306,6 +395,7 @@ export async function pollAdsReport(
     reportCache.delete(reportCache.keys().next().value!);
   }
   reportCache.set(cacheKey, { expires: Date.now() + 300_000, data: summary });
+  await saveAdsToDb(m.code, timeUnit, start, end, summary);
 
   return { status: 'COMPLETED' as const, data: summary };
 }

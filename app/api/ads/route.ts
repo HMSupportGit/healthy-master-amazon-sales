@@ -24,11 +24,12 @@ export async function GET(request: Request) {
     const m = marketFor(u.searchParams.get('market'));
     const { start, end } = dates(u.searchParams.get('start'), u.searchParams.get('end'));
     const reportId = u.searchParams.get('reportId');
+    const timeUnit = u.searchParams.get('granularity') === 'daily' ? 'DAILY' : 'SUMMARY';
 
     if (reportId) {
-      return json(await pollAdsReport(m, reportId, start, end));
+      return json(await pollAdsReport(m, reportId, start, end, timeUnit));
     }
-    return json(await requestAdsReport(m, start, end));
+    return json(await requestAdsReport(m, start, end, timeUnit));
   } catch (e) {
     return handleError(e);
   }

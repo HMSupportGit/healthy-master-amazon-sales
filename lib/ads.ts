@@ -6,6 +6,15 @@ export class AdsError extends Error {
   }
 }
 
+export type AdsDay = {
+  date: string;
+  spend: number;
+  purchases: number;
+  sales: number;
+  impressions: number;
+  clicks: number;
+};
+
 export type AdsSummary = {
   profileId: string;
   countryCode: string;
@@ -15,6 +24,7 @@ export type AdsSummary = {
   sales: number;
   impressions: number;
   clicks: number;
+  days?: AdsDay[];
   start: string;
   end: string;
   checkedAt: string;
@@ -140,8 +150,13 @@ export async function getAdsProfile(m: Market): Promise<AdsProfile> {
   return match;
 }
 
-export async function requestAdsReport(m: Market, start: string, end: string) {
-  const cacheKey = `${m.code}:${start}:${end}`;
+export async function requestAdsReport(
+  m: Market,
+  start: string,
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY' = 'SUMMARY'
+) {
+  const cacheKey = `${m.code}:${timeUnit}:${start}:${end}`;
   const cached = reportCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return { status: 'COMPLETED' as const, data: cached.data };
@@ -150,6 +165,11 @@ export async function requestAdsReport(m: Market, start: string, end: string) {
   const profile = await getAdsProfile(m);
   const profileId = String(profile.profileId);
 
+  const columns =
+    timeUnit === 'DAILY'
+      ? ['date', 'cost', 'purchases7d', 'sales7d', 'impressions', 'clicks']
+      : ['cost', 'purchases7d', 'sales7d', 'impressions', 'clicks'];
+
   const created = await adsFetch<{ reportId: string; status: string }>(
     m.region,
     '/reporting/reports',
@@ -157,15 +177,15 @@ export async function requestAdsReport(m: Market, start: string, end: string) {
       method: 'POST',
       profileId,
       body: {
-        name: `HealthyMaster_SP_${m.code}_${start}_${end}`,
+        name: `HealthyMaster_SP_${timeUnit}_${m.code}_${start}_${end}`,
         startDate: start,
         endDate: end,
         configuration: {
           adProduct: 'SPONSORED_PRODUCTS',
           groupBy: ['campaign'],
-          columns: ['cost', 'purchases7d', 'sales7d', 'impressions', 'clicks'],
+          columns,
           reportTypeId: 'spCampaigns',
-          timeUnit: 'SUMMARY',
+          timeUnit,
           format: 'GZIP_JSON',
         },
       },
@@ -183,9 +203,10 @@ export async function pollAdsReport(
   m: Market,
   reportId: string,
   start: string,
-  end: string
+  end: string,
+  timeUnit: 'SUMMARY' | 'DAILY' = 'SUMMARY'
 ) {
-  const cacheKey = `${m.code}:${start}:${end}`;
+  const cacheKey = `${m.code}:${timeUnit}:${start}:${end}`;
   const cached = reportCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return { status: 'COMPLETED' as const, data: cached.data };
@@ -219,6 +240,7 @@ export async function pollAdsReport(
   const stream = download.body.pipeThrough(new DecompressionStream('gzip'));
   const text = await new Response(stream).text();
   const rows = JSON.parse(text) as Array<{
+    date?: string;
     cost?: number;
     purchases7d?: number;
     sales7d?: number;
@@ -245,11 +267,36 @@ export async function pollAdsReport(
     { spend: 0, purchases: 0, sales: 0, impressions: 0, clicks: 0 }
   );
 
+  let days: AdsDay[] | undefined;
+  if (timeUnit === 'DAILY') {
+    const byDate = new Map<string, AdsDay>();
+    for (const row of rows) {
+      const date = typeof row.date === 'string' ? row.date.slice(0, 10) : '';
+      if (!date) continue;
+      const existing = byDate.get(date) ?? {
+        date,
+        spend: 0,
+        purchases: 0,
+        sales: 0,
+        impressions: 0,
+        clicks: 0,
+      };
+      existing.spend += num(row.cost);
+      existing.purchases += num(row.purchases7d);
+      existing.sales += num(row.sales7d);
+      existing.impressions += num(row.impressions);
+      existing.clicks += num(row.clicks);
+      byDate.set(date, existing);
+    }
+    days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   const summary: AdsSummary = {
     profileId,
     countryCode: profile.countryCode,
     currencyCode: profile.currencyCode || m.currency,
     ...totals,
+    ...(days ? { days } : {}),
     start,
     end,
     checkedAt: new Date().toISOString(),

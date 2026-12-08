@@ -1,9 +1,33 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import { AmazonError } from './amazon';
+import { getMysqlPool } from './mysql';
 
 const IN_MARKETPLACE_ID = 'A21TJRUUN4KGV';
 const EU_ENDPOINT = 'https://sellingpartnerapi-eu.amazon.com';
 
 let tokenCache: { value: string; expires: number } | null = null;
+let vendorSchemaReady: Promise<void> | null = null;
+
+async function ensureVendorSchema() {
+  if (!vendorSchemaReady) {
+    vendorSchemaReady = (async () => {
+      const pool = getMysqlPool();
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS vendor_reports_cache (
+          start_date CHAR(10) NOT NULL,
+          end_date CHAR(10) NOT NULL,
+          payload LONGTEXT NOT NULL,
+          fetched_at VARCHAR(40) NOT NULL,
+          PRIMARY KEY (start_date, end_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    })().catch((err) => {
+      vendorSchemaReady = null;
+      throw err;
+    });
+  }
+  await vendorSchemaReady;
+}
 
 async function vendorAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expires > Date.now()) {
@@ -82,33 +106,47 @@ async function vendorFetch<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export async function getVendorOrders(start: string, end: string) {
-  const params = new URLSearchParams({
-    createdAfter: `${start}T00:00:00Z`,
-    createdBefore: `${end}T23:59:59Z`,
-    limit: '50',
-  });
-  const data = await vendorFetch<{
-    payload?: {
-      orders?: Array<{
-        purchaseOrderNumber: string;
-        purchaseOrderState: string;
-        orderDetails?: {
-          purchaseOrderDate?: string;
-          items?: Array<{
-            vendorProductIdentifier?: string;
-            amazonProductIdentifier?: string;
-            orderedQuantity?: { amount?: number };
-            netCost?: { amount?: string; currencyCode?: string };
-          }>;
-        };
+  type PoItem = {
+    purchaseOrderNumber: string;
+    purchaseOrderState: string;
+    orderDetails?: {
+      purchaseOrderDate?: string;
+      items?: Array<{
+        vendorProductIdentifier?: string;
+        amazonProductIdentifier?: string;
+        orderedQuantity?: { amount?: number };
+        netCost?: { amount?: string; currencyCode?: string };
       }>;
     };
-  }>(`/vendor/orders/v1/purchaseOrders?${params}`);
+  };
 
-  const orders = data.payload?.orders ?? [];
+  const allOrders: PoItem[] = [];
+  let nextToken: string | undefined;
+
+  for (let page = 0; page < 20; page++) {
+    const params = new URLSearchParams({
+      createdAfter: `${start}T00:00:00Z`,
+      createdBefore: `${end}T23:59:59Z`,
+      limit: '100',
+      ...(nextToken ? { nextToken } : {}),
+    });
+    const data = await vendorFetch<{
+      payload?: {
+        pagination?: { nextToken?: string };
+        orders?: PoItem[];
+      };
+    }>(`/vendor/orders/v1/purchaseOrders?${params}`);
+
+    if (data.payload?.orders?.length) {
+      allOrders.push(...data.payload.orders);
+    }
+    nextToken = data.payload?.pagination?.nextToken;
+    if (!nextToken) break;
+  }
+
   let totalUnits = 0;
   let totalCost = 0;
-  const rows = orders.map((o) => {
+  const rows = allOrders.map((o) => {
     const items = o.orderDetails?.items ?? [];
     const units = items.reduce((s, i) => s + (i.orderedQuantity?.amount ?? 0), 0);
     const cost = items.reduce(
@@ -137,7 +175,25 @@ export async function getVendorOrders(start: string, end: string) {
   };
 }
 
+type VendorCacheRow = RowDataPacket & { payload: string; fetched_at: string };
+
 export async function createVendorSalesReport(start: string, end: string) {
+  try {
+    await ensureVendorSchema();
+    const pool = getMysqlPool();
+    const [rows] = await pool.execute<VendorCacheRow[]>(
+      'SELECT payload, fetched_at FROM vendor_reports_cache WHERE start_date = ? AND end_date = ? LIMIT 1',
+      [start, end]
+    );
+    const cached = rows[0];
+    const today = new Date().toISOString().slice(0, 10);
+    if (cached && (end < today || Date.now() - Date.parse(cached.fetched_at) <= 30 * 60_000)) {
+      return { reportId: `cached:${start}:${end}`, cached: true };
+    }
+  } catch {
+    // Continue to Amazon if MySQL is unavailable
+  }
+
   return vendorFetch<{ reportId: string }>('/reports/2021-06-30/reports', {
     reportType: 'GET_VENDOR_SALES_REPORT',
     marketplaceIds: [IN_MARKETPLACE_ID],
@@ -152,10 +208,28 @@ export async function createVendorSalesReport(start: string, end: string) {
 }
 
 export async function getVendorSalesReport(reportId: string) {
+  if (reportId.startsWith('cached:')) {
+    const [, start, end] = reportId.split(':');
+    await ensureVendorSchema();
+    const pool = getMysqlPool();
+    const [rows] = await pool.execute<VendorCacheRow[]>(
+      'SELECT payload FROM vendor_reports_cache WHERE start_date = ? AND end_date = ? LIMIT 1',
+      [start, end]
+    );
+    if (rows[0]) {
+      return {
+        report: { reportId, processingStatus: 'DONE' },
+        data: JSON.parse(rows[0].payload) as { products: unknown[] },
+      };
+    }
+  }
+
   const r = await vendorFetch<{
     reportId: string;
     processingStatus: string;
     reportDocumentId?: string;
+    dataStartTime?: string;
+    dataEndTime?: string;
   }>(`/reports/2021-06-30/reports/${encodeURIComponent(reportId)}`);
 
   if (r.processingStatus !== 'DONE' || !r.reportDocumentId) {
@@ -191,5 +265,21 @@ export async function getVendorSalesReport(reportId: string) {
     shippedRevenue: p.shippedRevenue?.amount ?? 0,
   }));
 
-  return { report: r, data: { products } };
+  const payload = { products };
+  if (r.dataStartTime && r.dataEndTime) {
+    try {
+      await ensureVendorSchema();
+      const pool = getMysqlPool();
+      await pool.execute(
+        `INSERT INTO vendor_reports_cache (start_date, end_date, payload, fetched_at)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE payload = VALUES(payload), fetched_at = VALUES(fetched_at)`,
+        [r.dataStartTime.slice(0, 10), r.dataEndTime.slice(0, 10), JSON.stringify(payload), new Date().toISOString()]
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return { report: r, data: payload };
 }

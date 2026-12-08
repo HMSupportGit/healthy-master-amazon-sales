@@ -27,6 +27,14 @@ type VendorOrdersData = {
   checkedAt: string;
 };
 
+type VendorSalesProduct = {
+  asin: string;
+  orderedUnits: number;
+  orderedRevenue: number;
+  shippedUnits: number;
+  shippedRevenue: number;
+};
+
 export default function VendorDashboard({
   start,
   end,
@@ -42,6 +50,10 @@ export default function VendorDashboard({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+
+  const [salesProducts, setSalesProducts] = useState<VendorSalesProduct[] | null>(null);
+  const [salesBusy, setSalesBusy] = useState(true);
+  const [salesError, setSalesError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -69,8 +81,82 @@ export default function VendorDashboard({
     };
   }, [start, end, attempt]);
 
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setSalesProducts(null);
+    setSalesError('');
+    setSalesBusy(true);
+
+    async function loadSales() {
+      try {
+        const createRes = await fetch('/api/vendor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ start, end }),
+        });
+        const created = (await createRes.json()) as { reportId?: string; error?: string };
+        if (!createRes.ok || !created.reportId) {
+          throw new Error(created.error || 'Could not request Vendor sales report.');
+        }
+
+        const poll = async (polls = 0) => {
+          if (!active) return;
+          const res = await fetch(
+            `/api/vendor?${new URLSearchParams({ kind: 'report', id: created.reportId! })}`
+          );
+          const json = (await res.json()) as {
+            report?: { processingStatus?: string };
+            data?: { products: VendorSalesProduct[] } | null;
+            error?: string;
+          };
+          if (!res.ok) throw new Error(json.error || 'Vendor sales report failed.');
+          if (!active) return;
+
+          if (json.data) {
+            setSalesProducts(json.data.products);
+            setSalesBusy(false);
+            return;
+          }
+          const st = json.report?.processingStatus;
+          if (st === 'FATAL' || st === 'CANCELLED') {
+            throw new Error(`Amazon marked Vendor sales report ${st.toLowerCase()}.`);
+          }
+          if (polls < 36) {
+            timer = setTimeout(() => void poll(polls + 1), 5000);
+          } else {
+            setSalesBusy(false);
+            setSalesError('Vendor sales report is still preparing. Click Refresh Vendor shortly.');
+          }
+        };
+
+        await poll(0);
+      } catch (err) {
+        if (active) {
+          setSalesBusy(false);
+          setSalesError(err instanceof Error ? err.message : 'Vendor sales report unavailable.');
+        }
+      }
+    }
+
+    void loadSales();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [start, end, attempt]);
+
   const money = (n: number) =>
     new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n);
+
+  const salesTotals = salesProducts?.reduce(
+    (a, p) => ({
+      orderedRevenue: a.orderedRevenue + p.orderedRevenue,
+      orderedUnits: a.orderedUnits + p.orderedUnits,
+      shippedUnits: a.shippedUnits + p.shippedUnits,
+    }),
+    { orderedRevenue: 0, orderedUnits: 0, shippedUnits: 0 }
+  );
 
   function exportCSV() {
     if (!data?.orders.length) return;
@@ -99,7 +185,7 @@ export default function VendorDashboard({
       <div className="page-heading">
         <div>
           <h1>Amazon Now / Vendor Central</h1>
-          <p>Purchase orders &amp; wholesale activity for Amazon India Vendor Central.</p>
+          <p>Customer sales (Retail Analytics) &amp; wholesale Purchase Orders for India.</p>
         </div>
         <button
           type="button"
@@ -107,7 +193,7 @@ export default function VendorDashboard({
           disabled={busy || !data?.orders.length}
           onClick={exportCSV}
         >
-          <Download size={16} /> Export CSV
+          <Download size={16} /> Export PO CSV
         </button>
       </div>
 
@@ -117,7 +203,7 @@ export default function VendorDashboard({
           <Dropdown
             label="Vendor date preset"
             value={detectDatePreset(start, end, 'amazon')}
-            disabled={busy}
+            disabled={busy || salesBusy}
             onChange={(v) => {
               if (v === 'custom') return;
               const r = presetRange(v as Exclude<DatePreset, 'custom'>, 'amazon');
@@ -148,33 +234,87 @@ export default function VendorDashboard({
         <button
           type="button"
           className="button primary"
-          disabled={busy}
+          disabled={busy || salesBusy}
           onClick={() => setAttempt((n) => n + 1)}
         >
-          <RefreshCw size={16} className={busy ? 'spin' : ''} /> Refresh Vendor
+          <RefreshCw size={16} className={busy || salesBusy ? 'spin' : ''} /> Refresh Vendor
         </button>
       </div>
+
+      {salesError && (
+        <div className="message error" role="alert">
+          {salesError}
+        </div>
+      )}
+
+      <div className="inventory-stats">
+        <div className="inventory-stat tone-0">
+          <span>Ordered revenue (Retail)</span>
+          <strong>
+            {salesBusy ? 'Loading…' : salesTotals ? money(salesTotals.orderedRevenue) : '—'}
+          </strong>
+        </div>
+        <div className="inventory-stat tone-1">
+          <span>Ordered units (Retail)</span>
+          <strong>
+            {salesBusy ? 'Loading…' : salesTotals ? salesTotals.orderedUnits.toLocaleString() : '—'}
+          </strong>
+        </div>
+        <div className="inventory-stat tone-2">
+          <span>Shipped units (Retail)</span>
+          <strong>
+            {salesBusy ? 'Loading…' : salesTotals ? salesTotals.shippedUnits.toLocaleString() : '—'}
+          </strong>
+        </div>
+        <div className="inventory-stat tone-3">
+          <span>Wholesale POs / Cost</span>
+          <strong>
+            {data ? `${data.totalOrders} POs · ${money(data.totalCost)}` : '—'}
+          </strong>
+        </div>
+      </div>
+
+      {salesProducts && salesProducts.length > 0 && (
+        <section className="product-section">
+          <div className="section-heading">
+            <div>
+              <h2>Customer sales by ASIN (Retail Analytics)</h2>
+              <p>Matches Amazon Vendor Central Sales report.</p>
+            </div>
+            <span className="subtle">{salesProducts.length} ASINs</span>
+          </div>
+          <div className="table-scroll" tabIndex={0}>
+            <table>
+              <thead>
+                <tr>
+                  <th>ASIN</th>
+                  <th>Ordered Revenue (INR)</th>
+                  <th>Ordered Units</th>
+                  <th>Shipped Units</th>
+                </tr>
+              </thead>
+              <tbody>
+                {salesProducts.map((p) => (
+                  <tr key={p.asin}>
+                    <td>
+                      <strong>{p.asin}</strong>
+                    </td>
+                    <td>{money(p.orderedRevenue)}</td>
+                    <td>{p.orderedUnits.toLocaleString()}</td>
+                    <td>{p.shippedUnits.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {error && (
         <div className="message error" role="alert">
           {error}
         </div>
       )}
-
-      <div className="inventory-stats">
-        <div className="inventory-stat tone-0">
-          <span>Purchase orders</span>
-          <strong>{data ? data.totalOrders.toLocaleString() : '—'}</strong>
-        </div>
-        <div className="inventory-stat tone-1">
-          <span>Units ordered</span>
-          <strong>{data ? data.totalUnits.toLocaleString() : '—'}</strong>
-        </div>
-        <div className="inventory-stat tone-2">
-          <span>Total PO cost (INR)</span>
-          <strong>{data ? money(data.totalCost) : '—'}</strong>
-        </div>
-      </div>
 
       {busy ? (
         <div className="empty">
@@ -183,6 +323,13 @@ export default function VendorDashboard({
         </div>
       ) : data && data.orders.length > 0 ? (
         <section className="product-section">
+          <div className="section-heading">
+            <div>
+              <h2>Wholesale Purchase Orders</h2>
+              <p>{data.totalUnits.toLocaleString()} units ordered by Amazon.</p>
+            </div>
+            <span className="subtle">{data.totalOrders} POs</span>
+          </div>
           <div className="table-scroll" tabIndex={0}>
             <table>
               <thead>

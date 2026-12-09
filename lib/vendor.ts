@@ -194,13 +194,16 @@ export async function createVendorSalesReport(start: string, end: string) {
     // Continue to Amazon if MySQL is unavailable
   }
 
+  const spanDays = Math.round((Date.parse(end) - Date.parse(start)) / 86400_000) + 1;
+  const reportPeriod = spanDays <= 15 ? 'DAY' : spanDays <= 90 ? 'WEEK' : 'MONTH';
+
   return vendorFetch<{ reportId: string }>('/reports/2021-06-30/reports', {
     reportType: 'GET_VENDOR_SALES_REPORT',
     marketplaceIds: [IN_MARKETPLACE_ID],
     dataStartTime: `${start}T00:00:00Z`,
     dataEndTime: `${end}T23:59:59Z`,
     reportOptions: {
-      reportPeriod: 'DAY',
+      reportPeriod,
       distributorView: 'MANUFACTURING',
       sellingProgram: 'RETAIL',
     },

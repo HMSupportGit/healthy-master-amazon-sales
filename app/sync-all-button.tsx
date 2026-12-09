@@ -96,8 +96,13 @@ export default function SyncAllButton() {
   async function runSyncAll() {
     if (running) return;
     const amz = presetRange('all', 'amazon');
-    const amz90 = presetRange('90d', 'amazon');
     const wm = presetRange('all', 'walmart');
+    const vEndDate = new Date();
+    vEndDate.setUTCDate(vEndDate.getUTCDate() - 2);
+    const vStartDate = new Date(vEndDate.getTime());
+    vStartDate.setUTCDate(vStartDate.getUTCDate() - 29);
+    const vStart = vStartDate.toISOString().slice(0, 10);
+    const vEnd = vEndDate.toISOString().slice(0, 10);
 
     const initial: TaskItem[] = [
       { id: 'sales-US', label: 'Amazon US Sales (1 Year)', status: 'running' },
@@ -105,7 +110,7 @@ export default function SyncAllButton() {
       { id: 'sales-IN', label: 'Amazon India Sales (1 Year)', status: 'running' },
       { id: 'ads-US', label: 'Amazon US Ads Daily (Retention)', status: 'running' },
       { id: 'ads-IN', label: 'Amazon India Ads Daily (Retention)', status: 'running' },
-      { id: 'vendor', label: 'Amazon Now / Vendor Sales (90 Days)', status: 'running' },
+      { id: 'vendor', label: 'Amazon Now / Vendor Sales (30 Days)', status: 'running' },
       { id: 'walmart', label: 'Walmart US Orders (180 Days)', status: 'running' },
       { id: 'inv', label: 'Inventory Snapshots (US, UK, IN, Walmart)', status: 'running' },
     ];
@@ -129,7 +134,7 @@ export default function SyncAllButton() {
       run('sales-IN', () => syncAmazonSales('IN', amz.start, amz.end)),
       run('ads-US', () => syncAmazonAds('US', amz.start, amz.end)),
       run('ads-IN', () => syncAmazonAds('IN', amz.start, amz.end)),
-      run('vendor', () => syncVendor(amz90.start, amz90.end)),
+      run('vendor', () => syncVendor(vStart, vEnd)),
       run('walmart', async () => {
         const res = await fetch(
           `/api/walmart?${new URLSearchParams({ kind: 'orders', start: wm.start, end: wm.end })}`

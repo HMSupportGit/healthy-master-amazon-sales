@@ -240,15 +240,15 @@ async function saveAdsToDb(
 }
 
 function adsConfig(region: Market['region']) {
-  if (region === 'IN' && process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim()) {
+  if ((region === 'IN' || region === 'EU') && process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim()) {
     const clientId = process.env.AMAZON_ADS_CLIENT_ID_IN?.trim() || process.env.AMAZON_ADS_CLIENT_ID?.trim();
     const clientSecret =
       process.env.AMAZON_ADS_CLIENT_SECRET_IN?.trim() || process.env.AMAZON_ADS_CLIENT_SECRET?.trim();
     const refreshToken = process.env.AMAZON_ADS_REFRESH_TOKEN_IN.trim();
     if (!clientId || !clientSecret) {
-      throw new AdsError(503, 'Amazon India Ads client ID/secret are missing.');
+      throw new AdsError(503, 'Amazon India/EU Ads client ID/secret are missing.');
     }
-    return { key: 'IN', clientId, clientSecret, refreshToken };
+    return { key: 'IN_EU', clientId, clientSecret, refreshToken };
   }
   const clientId = process.env.AMAZON_ADS_CLIENT_ID?.trim();
   const clientSecret = process.env.AMAZON_ADS_CLIENT_SECRET?.trim();
@@ -340,16 +340,17 @@ async function adsFetch<T>(
 }
 
 export async function getAdsProfile(m: Market): Promise<AdsProfile> {
-  const cacheKey = m.region === 'NA' ? 'NA' : m.region === 'IN' && process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim() ? 'IN' : 'EU';
+  const cacheKey = m.region === 'NA' ? 'NA' : process.env.AMAZON_ADS_REFRESH_TOKEN_IN?.trim() ? 'IN_EU' : 'EU';
   let cached = profileCache.get(cacheKey);
   if (!cached || cached.expires <= Date.now()) {
     const profiles = await adsFetch<AdsProfile[]>(m.region, '/v2/profiles');
     cached = { profiles, expires: Date.now() + 300_000 };
     profileCache.set(cacheKey, cached);
   }
-  const match = cached.profiles.find(
+  const matches = cached.profiles.filter(
     (p) => p.countryCode === m.code || (m.code === 'GB' && p.countryCode === 'UK')
   );
+  const match = matches.find((p) => p.accountInfo?.type === 'seller') ?? matches[0];
   if (!match) {
     throw new AdsError(
       404,

@@ -36,11 +36,13 @@ type VendorSalesProduct = {
 };
 
 export default function VendorDashboard({
+  view = 'overview',
   start,
   end,
   setStart,
   setEnd,
 }: {
+  view?: 'overview' | 'products';
   start: string;
   end: string;
   setStart: (v: string) => void;
@@ -310,13 +312,13 @@ export default function VendorDashboard({
         </section>
       )}
 
-      {error && (
+      {view === 'overview' && error && (
         <div className="message error" role="alert">
           {error}
         </div>
       )}
 
-      {busy ? (
+      {view === 'overview' && (busy ? (
         <div className="empty">
           <h3>Loading Amazon Now / Vendor orders…</h3>
           <p>Fetching purchase orders from Vendor Central.</p>
@@ -366,7 +368,7 @@ export default function VendorDashboard({
             <p>Try expanding the date range to see Vendor Central purchase orders.</p>
           </div>
         )
-      )}
+      ))}
 
       <footer className="workspace-footer">
         <span>

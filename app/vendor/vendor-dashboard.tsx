@@ -276,7 +276,12 @@ export default function VendorDashboard({
         </div>
       </div>
 
-      {salesProducts && salesProducts.length > 0 && (
+      {view === 'products' && (salesBusy ? (
+        <div className="empty">
+          <h3>Loading Customer sales by ASIN…</h3>
+          <p>Fetching Vendor Retail Analytics report.</p>
+        </div>
+      ) : salesProducts && salesProducts.length > 0 ? (
         <section className="product-section">
           <div className="section-heading">
             <div>
@@ -310,7 +315,14 @@ export default function VendorDashboard({
             </table>
           </div>
         </section>
-      )}
+      ) : (
+        !salesError && (
+          <div className="empty">
+            <h3>No ASIN sales found</h3>
+            <p>Try a different date range or click Refresh Vendor.</p>
+          </div>
+        )
+      ))}
 
       {view === 'overview' && error && (
         <div className="message error" role="alert">

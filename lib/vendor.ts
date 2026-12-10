@@ -195,7 +195,10 @@ export async function createVendorSalesReport(start: string, end: string) {
   }
 
   const spanDays = Math.round((Date.parse(end) - Date.parse(start)) / 86400_000) + 1;
-  const reportPeriod = spanDays <= 15 ? 'DAY' : spanDays <= 90 ? 'WEEK' : 'MONTH';
+  const [ey, em] = end.split('-').map(Number);
+  const monthLastDay = new Date(Date.UTC(ey, em, 0)).toISOString().slice(0, 10);
+  const isFullMonth = start.slice(0, 7) === end.slice(0, 7) && start.endsWith('-01') && end === monthLastDay;
+  const reportPeriod = spanDays <= 15 ? 'DAY' : isFullMonth ? 'MONTH' : 'WEEK';
 
   return vendorFetch<{ reportId: string }>('/reports/2021-06-30/reports', {
     reportType: 'GET_VENDOR_SALES_REPORT',

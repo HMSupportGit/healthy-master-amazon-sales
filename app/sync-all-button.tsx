@@ -100,7 +100,7 @@ export default function SyncAllButton() {
     const vEndDate = new Date();
     vEndDate.setUTCDate(vEndDate.getUTCDate() - 2);
     const vStartDate = new Date(vEndDate.getTime());
-    vStartDate.setUTCDate(vStartDate.getUTCDate() - 29);
+    vStartDate.setUTCDate(vStartDate.getUTCDate() - 13);
     const vStart = vStartDate.toISOString().slice(0, 10);
     const vEnd = vEndDate.toISOString().slice(0, 10);
 
@@ -110,7 +110,7 @@ export default function SyncAllButton() {
       { id: 'sales-IN', label: 'Amazon India Sales (1 Year)', status: 'running' },
       { id: 'ads-US', label: 'Amazon US Ads Daily (Retention)', status: 'running' },
       { id: 'ads-IN', label: 'Amazon India Ads Daily (Retention)', status: 'running' },
-      { id: 'vendor', label: 'Amazon Now / Vendor Sales (30 Days)', status: 'running' },
+      { id: 'vendor', label: 'Amazon Now / Vendor Sales (14 Days)', status: 'running' },
       { id: 'walmart', label: 'Walmart US Orders (180 Days)', status: 'running' },
       { id: 'inv', label: 'Inventory Snapshots (US, UK, IN, Walmart)', status: 'running' },
     ];

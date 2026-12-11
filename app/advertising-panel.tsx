@@ -83,7 +83,7 @@ export default function AdvertisingPanel({
 
     async function load(reportId?: string, polls = 0) {
       try {
-        const params = new URLSearchParams({ market, start, end });
+        const params = new URLSearchParams({ market, start, end, granularity: 'daily' });
         if (reportId) params.set('reportId', reportId);
         const res = await fetch(`/api/ads?${params}`);
         const data = (await res.json()) as {

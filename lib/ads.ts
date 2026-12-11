@@ -110,6 +110,7 @@ type AdsDailyDbRow = RowDataPacket & {
   sales: number;
   impressions: number;
   clicks: number;
+  fetched_at: string;
 };
 
 async function readAdsFromDb(
@@ -142,13 +143,16 @@ async function readAdsFromDb(
     const bounds = boundsRows[0];
     if (!bounds?.min_day || !bounds?.max_day) return null;
     if (start < bounds.min_day || end > bounds.max_day) return null;
-    if (end >= today) return null;
 
     const [dayRows] = await pool.execute<AdsDailyDbRow[]>(
-      'SELECT day, currency, spend, purchases, sales, impressions, clicks FROM ads_daily_cache WHERE market = ? AND day >= ? AND day <= ? ORDER BY day ASC',
+      'SELECT day, currency, spend, purchases, sales, impressions, clicks, fetched_at FROM ads_daily_cache WHERE market = ? AND day >= ? AND day <= ? ORDER BY day ASC',
       [market, start, end]
     );
     if (!dayRows.length) return null;
+    if (end >= today) {
+      const oldestFetch = Math.min(...dayRows.map((r) => Date.parse(r.fetched_at) || 0));
+      if (Date.now() - oldestFetch > 30 * 60_000) return null;
+    }
 
     const days: AdsDay[] = dayRows.map((r) => ({
       date: r.day,
